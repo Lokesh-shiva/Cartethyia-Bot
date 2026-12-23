@@ -9,7 +9,8 @@ import {
 import { Command } from "../../types";
 import prisma from "../../lib/prisma";
 import { getOrCreateUser, awardUser, isDispatchBlocked } from "../../lib/economy";
-import { acquireLock, releaseLock, alreadyInCombatMsg } from "../../lib/combatLock";
+import { acquireLock, releaseLock, alreadyInCombatMsg, getLock } from "../../lib/combatLock";
+import { fightClosed } from "../../lib/fightEnd";
 import { registerFight, clearFight } from "../../lib/fightTracker";
 import { checkLevelUp } from "../../lib/progression";
 import { BOSSES, getBoss, veteranScale } from "../../lib/bosses";
@@ -290,7 +291,9 @@ const command: Command = {
       return;
     }
 
-    if (!acquireLock(interaction.user.id, "Boss Challenge")) {
+    // Only checked here. The lock is taken once a boss is picked: taking it when the menu
+    // opened told players they were "in a fight" that had no thread.
+    if (getLock(interaction.user.id)) {
       await interaction.editReply({ content: alreadyInCombatMsg(interaction.user.id) });
       return;
     }
@@ -312,7 +315,7 @@ const command: Command = {
         .addOptions(options)
     );
 
-    await interaction.editReply({
+    const menuMsg = await interaction.editReply({
       embeds: [new EmbedBuilder()
         .setColor(ELEMENT_HEX[user.element] ?? 0x6366F1)
         .setTitle("⚔️  Boss Challenge")
@@ -329,25 +332,23 @@ const command: Command = {
       components: [selectRow],
     });
 
-    const selCollector = interaction.channel?.createMessageComponentCollector({
+    const selCollector = (interaction.channel ?? menuMsg).createMessageComponentCollector({
       componentType: ComponentType.StringSelect,
-      filter: i => i.user.id === interaction.user.id && i.customId === "boss_select",
+      filter: i => i.user.id === interaction.user.id && i.customId === "boss_select" && i.message.id === menuMsg?.id,
       time:   60_000,
       max:    1,
     });
 
-    selCollector?.on("collect", async (sel: StringSelectMenuInteraction) => {
+    let lockTaken = false;
+    const startFight = async (sel: StringSelectMenuInteraction) => {
       await sel.deferUpdate();
       const wl   = parseInt(sel.values[0]);
       const boss = getBoss(wl);
       if (!boss) { await sel.editReply({ content: "Boss not found.", components: [], embeds: [] }); return; }
 
-      // lock was already acquired at command entry — no re-check needed
-
       // Aura check
       const freshAura = computeAura(user.resonanceAura ?? 5, user.auraUpdatedAt ?? new Date(), getMaxAura(user.patronTier ?? 0));
       if (freshAura.current < 1) {
-        releaseLock(interaction.user.id);
         await sel.editReply({
           embeds: [new EmbedBuilder().setColor(0xFF4F6D)
             .setDescription(`◈ Not enough **Resonance Aura**. Boss challenges cost **1 ◈**.\nNext charge in **${fmtAuraRegen(freshAura.nextRegenMs)}**.`)
@@ -356,6 +357,12 @@ const command: Command = {
         });
         return;
       }
+
+      if (!acquireLock(interaction.user.id, "Boss Challenge")) {
+        await sel.editReply({ content: alreadyInCombatMsg(interaction.user.id), components: [], embeds: [] });
+        return;
+      }
+      lockTaken = true;
 
       // ── Create thread ────────────────────────────────────────────────────────
       const channel = interaction.channel as TextChannel;
@@ -1864,25 +1871,35 @@ const command: Command = {
         });
 
         collector.on("end", async (_: any, reason: string) => {
-          if (reason === "time") {
+          if (fightClosed(reason)) {
+            releaseLock(interaction.user.id);
+            await clearFight(interaction.user.id);
             await thread.send({
               embeds: [new EmbedBuilder().setColor(0x334155)
                 .setDescription("◈ Fight timed out. No cooldown set.")
                 .setFooter({ text: "CARTETHYIA  ·  Boss Challenge" })],
-            });
-            releaseLock(interaction.user.id);
-            await clearFight(interaction.user.id);
+            }).catch(() => {});
             await thread.setArchived(true).catch(() => {});
           }
         });
       };
 
       runTurn();
+    };
+
+    selCollector.on("collect", (sel: StringSelectMenuInteraction) => {
+      startFight(sel).catch(async err => {
+        console.error("[Boss Challenge] failed to start:", err);
+        if (lockTaken) {
+          releaseLock(interaction.user.id);
+          await clearFight(interaction.user.id);
+        }
+        await sel.editReply({ content: "◈ The fight couldn't start. You're free to try again.", components: [], embeds: [] }).catch(() => {});
+      });
     });
 
-    selCollector?.on("end", async (col) => {
+    selCollector.on("end", async (col) => {
       if (col.size === 0) {
-        releaseLock(interaction.user.id);  // never picked — free the lock
         await interaction.editReply({ components: [] }).catch(() => {});
       }
     });

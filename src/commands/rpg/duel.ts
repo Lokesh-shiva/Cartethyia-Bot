@@ -9,6 +9,7 @@ import { calcPlayerDamage, calcEnemyDamage, hpBar, energyBar, COUNTER_ELEMENT } 
 import { awardUser, isDispatchBlocked, replyNotStarted } from "../../lib/economy";
 import { CE } from "../../lib/emojiManager";
 import { acquireLock, releaseLock, alreadyInCombatMsg } from "../../lib/combatLock";
+import { fightWasDeleted } from "../../lib/fightEnd";
 import { registerFight, clearFight } from "../../lib/fightTracker";
 import {
   resolvePlayerBonuses, applyBonuses, applyAbilityAttack,
@@ -2108,6 +2109,10 @@ export async function startDuelMatch(
       });
 
       collector.on("end", async (_, reason) => {
+        if (fightWasDeleted(reason)) {
+          await cleanup(false, null, "The duel's thread was deleted, so it ended with no winner.").catch(() => {});
+          return;
+        }
         if (reason === "time") {
           const timeoutUserId = state.currentTurn;
           const winnerName    = timeoutUserId === state.challengerId ? state.challengedName : state.challengerName;

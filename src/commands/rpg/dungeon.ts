@@ -30,6 +30,7 @@ import { rollRarity, rollMainStat, rollSubstats, rollSubstatValue, calcMainStatV
 import { awardUser, isDispatchBlocked, replyNotStarted } from "../../lib/economy";
 import { auditAward } from "../../lib/antiCheat";
 import { acquireLock, releaseLock, alreadyInCombatMsg } from "../../lib/combatLock";
+import { fightClosed } from "../../lib/fightEnd";
 import { registerFight, clearFight, addFightAuraCost } from "../../lib/fightTracker";
 import { checkLevelUp } from "../../lib/progression";
 import { computeAura, consumeAura, auraBar, fmtAuraRegen, getMaxAura } from "../../lib/aura";
@@ -2054,7 +2055,7 @@ export async function runWave(
       });
 
       collector.on("end", async (_: any, reason: string) => {
-        if (reason === "time") {
+        if (fightClosed(reason)) {
           await battleMsg.edit({ components: [] }).catch(() => {});
           resolve({ ...ws, survived: false });
         }

@@ -11,6 +11,7 @@ import { getBoss, scaledBoss }      from "../../lib/bosses";
 import { ALL_FIELD_BOSSES, FieldBoss }  from "../../lib/fieldBosses";
 import { calcPlayerDamage, calcEnemyDamage, hpBar, buildRewardText } from "../../lib/combat";
 import { awardUser } from "../../lib/economy";
+import { fightWasDeleted, raidIsAbandoned } from "../../lib/fightEnd";
 import { registerFight, clearFight } from "../../lib/fightTracker";
 import {
   resolvePlayerBonuses, applyBonuses, applyAbilityAttack,
@@ -353,6 +354,8 @@ interface ActiveRaid {
   bossAtkBuffPct:        number; // from a kit's BUFF_ALLY_ATK action
   bossAtkBuffTurnsLeft:  number;
   phase:         "RECRUITING" | "FIGHTING";
+  threadId?:     string;   // set once the fight thread exists, so "already active" can link to it
+  skippedTurns?: number;   // consecutive timed-out turns; everyone missing one ends the raid
   participants:  RaidParticipant[];
   currentIdx:    number;
   turn:          number;
@@ -729,9 +732,15 @@ async function startRaid(interaction: ChatInputCommandInteraction) {
   }
   await interaction.deferReply();
 
-  if (activeRaids.has(interaction.channelId)) {
-    await interaction.editReply({ content: "A raid is already active in this channel." }); return;
+  const existing = activeRaids.get(interaction.channelId);
+  if (existing) {
+    const where = existing.threadId ? `: <#${existing.threadId}>` : " and is still recruiting";
+    await interaction.editReply({ content: `A raid is already active in this channel${where}.\nIf it's stuck, anyone with **Manage Server** can clear it with \`/raid end\`.` }); return;
   }
+  // Resolve the channel BEFORE marking it busy: interaction.channel can be null when uncached,
+  // and crashing after the mark left the channel blocked until a bot restart.
+  const raidChannel = (interaction.channel ?? await interaction.client.channels.fetch(interaction.channelId).catch(() => null)) as TextChannel | null;
+  if (!raidChannel) { await interaction.editReply({ content: "I can't see this channel. Check my permissions, or try another channel." }); return; }
 
 
   // `boss` is a slash-only .addChoices(...) dropdown of exact-string values
@@ -789,11 +798,17 @@ async function startRaid(interaction: ChatInputCommandInteraction) {
     new ButtonBuilder().setCustomId("raid_join_btn").setLabel("⚔️  Join Raid").setStyle(ButtonStyle.Success),
   );
 
-  await interaction.editReply({ embeds: [buildRecruitEmbed(raid, boss)], components: [joinRow] });
-  const recruitMsg = await interaction.fetchReply();
+  let recruitMsg;
+  try {
+    await interaction.editReply({ embeds: [buildRecruitEmbed(raid, boss)], components: [joinRow] });
+    recruitMsg = await interaction.fetchReply();
+  } catch (err) {
+    activeRaids.delete(interaction.channelId);
+    throw err;
+  }
   raid.recruitMsg  = recruitMsg;
 
-  const joinCollector = (interaction.channel as TextChannel).createMessageComponentCollector({
+  const joinCollector = raidChannel.createMessageComponentCollector({
     componentType: ComponentType.Button,
     filter: b => b.customId === "raid_join_btn" && b.message.id === recruitMsg.id,
     time: JOIN_WINDOW_MS,
@@ -828,7 +843,7 @@ async function startRaid(interaction: ChatInputCommandInteraction) {
 
   setTimeout(async () => {
     const r = activeRaids.get(interaction.channelId);
-    if (!r || r.phase !== "RECRUITING") return;
+    if (r !== raid || r.phase !== "RECRUITING") return;
     if (r.participants.length < MIN_PLAYERS) {
       activeRaids.delete(interaction.channelId);
       await (recruitMsg as any).edit({
@@ -840,7 +855,7 @@ async function startRaid(interaction: ChatInputCommandInteraction) {
       return;
     }
     joinCollector.stop();
-    await launchRaid(interaction.channel as TextChannel, interaction.channelId, boss, recruitMsg as any);
+    await launchRaid(raidChannel, interaction.channelId, boss, recruitMsg as any).catch(err => console.error("[Raid] launch failed:", err));
   }, JOIN_WINDOW_MS);
 }
 
@@ -1083,11 +1098,25 @@ async function beginRaid(interaction: ChatInputCommandInteraction) {
 
   await interaction.reply({ content: "⚔️ Raid is beginning!", flags: 64 });
   const boss = getRaidBoss(raid.bossChoice)!;
-  await launchRaid(interaction.channel as TextChannel, interaction.channelId, boss, null);
+  await launchRaid((interaction.channel ?? await interaction.client.channels.fetch(interaction.channelId)) as TextChannel, interaction.channelId, boss, null);
 }
 
 // ── Core fight loop ───────────────────────────────────────────────────────────
-async function launchRaid(
+// A crash while setting up must never leave the channel marked busy.
+async function launchRaid(...args: Parameters<typeof runRaid>): Promise<void> {
+  const raid = activeRaids.get(args[1]);
+  try {
+    await runRaid(...args);
+  } catch (err) {
+    if (raid) {
+      if (activeRaids.get(args[1]) === raid) activeRaids.delete(args[1]);
+      for (const p of raid.participants) await clearFight(p.userId).catch(() => {});
+    }
+    throw err;
+  }
+}
+
+async function runRaid(
   channel:      TextChannel,
   channelId:    string,
   boss:         RaidBossConfig,
@@ -1142,6 +1171,7 @@ async function launchRaid(
     return;
   }
 
+  raid.threadId = thread.id;
   for (const p of raid.participants) await thread.members.add(p.userId).catch(() => {});
   for (const p of raid.participants) await registerFight(p.userId, thread.id, channel.guildId, "Calamity Raid").catch(() => {});
   if (recruitMsg) await recruitMsg.edit({ components: [] }).catch(() => {});
@@ -1176,9 +1206,20 @@ async function launchRaid(
     components: buildRaidButtons(raid.participants[0]!, raid.isDevGuild),
   });
 
+  // Ends the raid with no win or loss: thread deleted, everyone away, or an internal error.
+  const abandonRaid = async (note: string) => {
+    if (activeRaids.get(channelId) !== raid) return;
+    activeRaids.delete(channelId);
+    for (const p of raid.participants) await clearFight(p.userId).catch(() => {});
+    await battleMsg.edit({ components: [] }).catch(() => {});
+    await thread.send({ embeds: [new EmbedBuilder().setColor(0x4A4A5A).setDescription(note).setFooter({ text: "CARTETHYIA  ·  Calamity Raid" })] }).catch(() => {});
+    await thread.setArchived(true).catch(() => {});
+    if (alphaOptions) await alphaOptions.onComplete(false).catch((err: any) => console.error("[AlphaRaid] onComplete error:", err));
+  };
+
   const finishRaid = async (won: boolean) => {
     raid.joinCollector?.stop();
-    activeRaids.delete(channelId);
+    if (activeRaids.get(channelId) === raid) activeRaids.delete(channelId);
     for (const p of raid.participants) await clearFight(p.userId).catch(() => {});
 
     const contribLines = [...raid.participants]
@@ -1651,6 +1692,7 @@ async function launchRaid(
       runRaidTurn();
   };
   const runRaidTurn = () => {
+    if (activeRaids.get(channelId) !== raid) return; // ended by /raid end
     if (alphaOptions && !raid.alphaRound) {
       raid.alphaRound = beginAlphaRound(raid.participants, raid.currentIdx);
       raid.currentIdx = raid.alphaRound.currentIndex;
@@ -1683,8 +1725,10 @@ async function launchRaid(
       },
     });
 
-    collector.on("collect", async (btn: ButtonInteraction | StringSelectMenuInteraction) => {
+    const takeAction = async (btn: ButtonInteraction | StringSelectMenuInteraction) => {
       await btn.deferUpdate();
+      if (activeRaids.get(channelId) !== raid) return; // ended by /raid end
+      raid.skippedTurns = 0;
       const bossHpBeforeAction = raid.bossHp;
 
       // Swap is either a single button (raid_swap_<pos>) or a select menu
@@ -2686,10 +2730,22 @@ async function launchRaid(
       }
 
       await resolveBossCounter(current, moveLine, forcedCritActive, isSwapAction);
-    });
+    };
 
-    collector.on("end", async (_, reason) => {
-      if (reason !== "time") return;
+    const onError = (err: unknown) => {
+      console.error("[Raid] turn failed:", err);
+      return abandonRaid("☄️  Something went wrong and this raid had to end. You can start a new one right away.");
+    };
+    collector.on("collect", (btn: any) => { takeAction(btn).catch(onError); });
+
+    const turnEnded = async (reason: string) => {
+      if (fightWasDeleted(reason)) { await abandonRaid("☄️  The raid's battle message was deleted, so the raid has ended."); return; }
+      if (reason !== "time" || activeRaids.get(channelId) !== raid) return;
+      raid.skippedTurns = (raid.skippedTurns ?? 0) + 1;
+      if (raidIsAbandoned(raid.skippedTurns, raid.participants.filter(p => !p.isDefeated).length)) {
+        await abandonRaid("☄️  Everyone has been away, so the raid has ended. No rewards were lost. Start a new one with `/raid start`.");
+        return;
+      }
       const skip  = `⏱ ${current.name} took too long — turn skipped.`;
 
       if (alphaOptions && raid.alphaRound) {
@@ -2714,6 +2770,7 @@ async function launchRaid(
       }
 
       current.skillCd = Math.max(0, current.skillCd - 1);
+      nextParticipant(raid); // actually pass the turn on; without this an away player blocked everyone
       const nextP = raid.participants[raid.currentIdx];
       raid.turn++;
       const newMsg = await thread.send({
@@ -2723,7 +2780,8 @@ async function launchRaid(
       await battleMsg.edit({ components: [] }).catch(() => {});
       battleMsg = newMsg;
       runRaidTurn();
-    });
+    };
+    collector.on("end", (_, reason) => { turnEnded(reason).catch(onError); });
   };
 
   runRaidTurn();

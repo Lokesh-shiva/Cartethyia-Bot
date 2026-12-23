@@ -9,6 +9,7 @@
 import { Command } from "../../types";
 import { getOrCreateUser, awardUser, isDispatchBlocked } from "../../lib/economy";
 import { acquireLock, releaseLock, alreadyInCombatMsg } from "../../lib/combatLock";
+import { fightClosed } from "../../lib/fightEnd";
 import { registerFight, clearFight } from "../../lib/fightTracker";
 import { WORLD_LEVEL_CAPS, checkLevelUp } from "../../lib/progression";
 import { getBoss, scaledBoss } from "../../lib/bosses";
@@ -2017,7 +2018,7 @@ const command: Command = {
       });
 
       collector.on("end", async (_: any, reason: string) => {
-        if (reason === "time") {
+        if (fightClosed(reason)) {
           await thread.send({
             embeds: [new EmbedBuilder()
               .setColor(0x334155)
@@ -2028,7 +2029,7 @@ const command: Command = {
                 `Use **/ascend** to start a fresh trial anytime.`,
               ].join("\n"))
               .setFooter({ text: "CARTETHYIA  ·  Ascension Trial" })],
-          });
+          }).catch(() => {});
           await cleanup(false);
         }
       });

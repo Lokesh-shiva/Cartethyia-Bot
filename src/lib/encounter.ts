@@ -1,3 +1,4 @@
+import { fightClosed } from "./fightEnd";
 import {
   TextChannel, EmbedBuilder, ActionRowBuilder,
   ButtonBuilder, ButtonStyle, AttachmentBuilder,
@@ -1517,7 +1518,7 @@ export async function handleEncounterFight(
     });
 
     collector.on("end", async (_col: any, reason: string) => {
-      if (reason === "time") {
+      if (fightClosed(reason)) {
         removeEncounter(interaction.message.id);
         await battleMsg!.edit({
           embeds: [new EmbedBuilder().setColor(0x4A4A5A)
