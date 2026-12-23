@@ -304,7 +304,9 @@ export async function continueRunLocked(client: Client, runId: string): Promise<
       if (res.status === "BLOCKED") return;
       if (res.status === "LOST") {
         // Thread deleted mid-fight is not a defeat: the run stays saved and /story play replays this node.
-        if (!(await client.channels.fetch(thread.id, { force: true }).catch(() => null))) return;
+        // Only Unknown Channel (10003) means deleted; any other error still counts as the defeat.
+        const deleted = await client.channels.fetch(thread.id, { force: true }).then(() => false, (e: any) => e?.code === 10003);
+        if (deleted) return;
         await failRun(run.id);
         await thread.send({ embeds: [new EmbedBuilder().setColor(0x4a4a5a).setTitle("Defeated")
           .setDescription(`You fell at **${node.title}**. The run ends here.\nStart again with **/story play**.`).setFooter({ text: BRAND })] });

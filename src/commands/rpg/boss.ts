@@ -35,7 +35,7 @@ import {
   applyAbilityAttack, abilityV2TurnRegen, effectiveSkillCooldown, hasQuickStrike,
 } from "../../lib/setBonus";
 import { compositeVibMult, compositeHasSecondWind } from "../../lib/abilityEffects";
-import { computeAura, consumeAura, auraBar, fmtAuraRegen, getMaxAura } from "../../lib/aura";
+import { computeAura, consumeAura, auraBar, fmtAuraRegen, getMaxAura, refundAura } from "../../lib/aura";
 import {
   initNamedSetState,
   smolderingSovereignOnAction, smolderingSovereignOnDamageTaken, smolderingSovereignOnSkill,
@@ -364,6 +364,14 @@ const command: Command = {
       }
       lockTaken = true;
 
+      // The charge is the real gate: the Aura shown above is from when the menu opened,
+      // so several open menus could otherwise start fights for free.
+      if ((await consumeAura(interaction.user.id, 1)) === null) {
+        releaseLock(interaction.user.id);
+        await sel.editReply({ content: "◈ Not enough **Resonance Aura**. Boss challenges cost **1 ◈**.", components: [], embeds: [] });
+        return;
+      }
+
       // ── Create thread ────────────────────────────────────────────────────────
       const channel = interaction.channel as TextChannel;
       let thread;
@@ -376,13 +384,13 @@ const command: Command = {
         });
         await thread.members.add(interaction.user.id);
       } catch {
+        await refundAura(interaction.user.id, 1).catch(() => {});
         releaseLock(interaction.user.id);
         await sel.editReply({ content: "◈ I need **Create Private Threads** permissions here.", components: [], embeds: [] });
         return;
       }
 
       await sel.editReply({ content: `◈ The challenge begins. <#${thread.id}>`, components: [], embeds: [] });
-      await consumeAura(interaction.user.id, 1);
       await registerFight(interaction.user.id, thread.id, interaction.guildId!, "Boss Challenge", 1);
       // lock already held
 

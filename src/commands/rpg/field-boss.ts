@@ -104,7 +104,7 @@ import {
   ELEMENT_EMOJI, ELEMENT_COLORS, scaledFieldBossRarityWeights,
 } from "../../lib/echoes";
 import { Boss } from "../../lib/bosses";
-import { computeAura, consumeAura, auraBar, fmtAuraRegen, getMaxAura } from "../../lib/aura";
+import { computeAura, consumeAura, auraBar, fmtAuraRegen, getMaxAura, refundAura } from "../../lib/aura";
 import { CE } from "../../lib/emojiManager";
 import prisma from "../../lib/prisma";
 import * as path from "path";
@@ -405,6 +405,14 @@ const command: Command = {
       }
       lockTaken = true;
 
+      // The charge is the real gate: the Aura shown above is from when the menu opened,
+      // so several open menus could otherwise start fights for free.
+      if ((await consumeAura(interaction.user.id, 1)) === null) {
+        releaseLock(interaction.user.id);
+        await sel.editReply({ content: "◈ Not enough **Resonance Aura**. Field bosses cost **1 ◈**.", components: [], embeds: [] });
+        return;
+      }
+
       // Create thread
       const channel = interaction.channel as TextChannel;
       let thread;
@@ -417,13 +425,13 @@ const command: Command = {
         });
         await thread.members.add(interaction.user.id);
       } catch {
+        await refundAura(interaction.user.id, 1).catch(() => {});
         releaseLock(interaction.user.id);
         await sel.editReply({ content: "◈ I need **Create Private Threads** permissions here.", components: [], embeds: [] });
         return;
       }
 
       await sel.editReply({ content: `◈ A field boss emerges. <#${thread.id}>`, components: [], embeds: [] });
-      await consumeAura(interaction.user.id, 1);
       await registerFight(interaction.user.id, thread.id, interaction.guildId!, "Field Boss", 1);
       // lock already held
 
