@@ -288,10 +288,12 @@ export async function execute(interaction: ChatInputCommandInteraction) {
       await btn.deferUpdate();
       await interaction.editReply({ components: [] });
 
-      // Consume aura immediately on entry
-      await consumeAura(interaction.user.id, dungeon.auraCost);
-
       try {
+        // Charged on entry, and the charge is the gate: no aura, no dungeon.
+        if ((await consumeAura(interaction.user.id, dungeon.auraCost)) === null) {
+          await interaction.editReply({ content: `Not enough **Resonance Aura** to enter (needs **${dungeon.auraCost} ◈**).`, embeds: [], components: [] });
+          return;
+        }
         await runDungeon(interaction, dungeon, dbUser);
       } catch (err) {
         console.error("[Dungeon] run failed:", err);
@@ -576,7 +578,11 @@ async function runDungeon(
       return;
     }
 
-    await consumeAura(interaction.user.id, dungeon.auraCost);
+    if ((await consumeAura(interaction.user.id, dungeon.auraCost)) === null) {
+      await thread.send({ content: `Not enough **Resonance Aura** to rechallenge (needs **${dungeon.auraCost} ◈**).` }).catch(() => {});
+      await thread.setArchived(true).catch(() => {});
+      return;
+    }
     await addFightAuraCost(interaction.user.id, dungeon.auraCost);
     currentDbUser = freshUser;
     runNumber++;
