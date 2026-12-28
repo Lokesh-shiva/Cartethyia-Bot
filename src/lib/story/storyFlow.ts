@@ -230,7 +230,7 @@ async function postVictory(thread: ThreadChannel, run: StoryRunRow, chapter: Cha
     .setDescription(`${victoryText(chapter, state.flags)}\n\n${lines.join("\n")}`).setFooter({ text: BRAND });
   const boss = chapter.nodes.find(n => n.kind === "BOSS");
   const gif = animAttachment(chapter, "victory");
-  const scene = gif ?? (boss ? sceneFile(chapter, boss) : null);
+  const scene = gif ?? (boss ? sceneFile(chapter, { ...boss, art: "victory" }) ?? sceneFile(chapter, boss) : null);
   if (scene) embed.setImage(gif ? "attachment://anim.gif" : "attachment://scene.png");
   await thread.send({ embeds: [embed], files: scene ? [scene] : [] });
   await checkLevelUp(run.userId).catch(() => {});
