@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { CHAPTERS, EVENTS, getChapter } from "./chapters";
 import { NEW_YEAR_EVENT } from "./newYear";
 import { validateChapter, chapterNodeDungeon, storyCommandFor, victoryText } from "./chapterRules";
@@ -124,4 +126,11 @@ test("the fights are winnable by anyone using Frostbind, but the enemies do get 
 
 test("normal dungeon and chapter waves keep the default vibration bar", () => {
   for (const c of CHAPTERS) for (const n of c.nodes) for (const w of n.waves ?? []) assert.equal(w.vibBar, undefined);
+});
+
+test("every scene, the map backdrop and the victory picture exist", () => {
+  const dir = path.join("assets", "story", NEW_YEAR_EVENT.event!.artKey);
+  for (const name of [...NEW_YEAR_EVENT.nodes.map(n => n.art!), "backdrop", "victory"]) {
+    assert.ok(fs.existsSync(path.join(dir, `${name}.png`)), name);
+  }
 });
