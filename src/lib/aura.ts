@@ -68,7 +68,7 @@ function nextUpdatedAt(
  * Returns the new aura value on success, or null if not enough.
  * Writes the updated value to the DB.
  */
-export async function consumeAura(userId: string, cost: number): Promise<number | null> {
+export async function consumeAura(userId: string, cost: number, tries = 5): Promise<number | null> {
   const user = await prisma.user.findUnique({
     where:  { id: userId },
     select: { resonanceAura: true, auraUpdatedAt: true, patronTier: true },
@@ -82,10 +82,12 @@ export async function consumeAura(userId: string, cost: number): Promise<number 
   if (current < cost) return null;
 
   const newAura = current - cost;
-  await prisma.user.update({
-    where: { id: userId },
+  // Write only if nobody changed the Aura since we read it; otherwise start over.
+  const saved = await prisma.user.updateMany({
+    where: { id: userId, resonanceAura: user.resonanceAura, auraUpdatedAt: user.auraUpdatedAt },
     data:  { resonanceAura: newAura, auraUpdatedAt: nextUpdatedAt(now, msPassed, maxAura, user.resonanceAura, newAura) },
   });
+  if (saved.count === 0) return tries > 1 ? consumeAura(userId, cost, tries - 1) : null;
   return newAura;
 }
 
@@ -95,7 +97,7 @@ export async function consumeAura(userId: string, cost: number): Promise<number 
  * elapsed regen) so the refund adds on top of whatever's already regenerated,
  * capped at max — never lets a refund push someone above their real cap.
  */
-export async function refundAura(userId: string, amount: number): Promise<number | null> {
+export async function refundAura(userId: string, amount: number, tries = 5): Promise<number | null> {
   if (amount <= 0) return null;
   const user = await prisma.user.findUnique({
     where:  { id: userId },
@@ -108,10 +110,12 @@ export async function refundAura(userId: string, amount: number): Promise<number
   const msPassed  = now - user.auraUpdatedAt.getTime();
   const { current } = computeAura(user.resonanceAura, user.auraUpdatedAt, maxAura);
   const newAura = Math.min(maxAura, current + amount);
-  await prisma.user.update({
-    where: { id: userId },
+  // Write only if nobody changed the Aura since we read it; otherwise start over.
+  const saved = await prisma.user.updateMany({
+    where: { id: userId, resonanceAura: user.resonanceAura, auraUpdatedAt: user.auraUpdatedAt },
     data:  { resonanceAura: newAura, auraUpdatedAt: nextUpdatedAt(now, msPassed, maxAura, user.resonanceAura, newAura) },
   });
+  if (saved.count === 0) return tries > 1 ? refundAura(userId, amount, tries - 1) : null;
   return newAura;
 }
 
