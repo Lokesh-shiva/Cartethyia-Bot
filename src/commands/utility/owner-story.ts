@@ -2,7 +2,7 @@ import { ChatInputCommandInteraction, EmbedBuilder, SlashCommandBuilder } from "
 import { Command } from "../../types";
 import { isOwner } from "../../lib/owner";
 import prisma from "../../lib/prisma";
-import { CHAPTERS, getChapter } from "../../lib/story/chapters";
+import { CHAPTERS, EVENTS, getChapter } from "../../lib/story/chapters";
 import { canReschedule } from "../../lib/story/release";
 
 export const data = new SlashCommandBuilder()
@@ -25,7 +25,7 @@ export const command: Command = {
 
     if (sub === "status") {
       const rows = await prisma.storyRelease.findMany();
-      const lines = CHAPTERS.map(c => {
+      const lines = [...CHAPTERS, ...EVENTS].map(c => {
         const r = rows.find(x => x.chapterId === c.id);
         const when = !r ? "not scheduled" : r.releaseAt <= now ? `released${r.announcedAt ? ", announced" : ", announcement pending"}` : `scheduled <t:${Math.floor(r.releaseAt.getTime() / 1000)}:R>`;
         return `**${c.id}. ${c.title}** - ${when}`;

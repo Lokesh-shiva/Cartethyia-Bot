@@ -2,7 +2,7 @@
 // so buttons keep working after a bot restart.
 import { ButtonInteraction, EmbedBuilder } from "discord.js";
 import prisma from "../prisma";
-import { getChapter } from "./chapters";
+import { getChapter, storyCommandFor } from "./chapters";
 import { lanternHint } from "./puzzles";
 import { lanternGridOf, stepPuzzle, type PuzzleAction } from "./puzzleStep";
 import { buildPuzzleView } from "./puzzleUi";
@@ -27,7 +27,7 @@ export async function handleStoryButton(interaction: ButtonInteraction): Promise
     if (!chapter) { await note(interaction, "This chapter is no longer available."); return; }
 
     if (parsed.kind === "resume" && run.status === "PAUSED") await resumeRun(run.id);
-    else if (run.status !== "ACTIVE") { await note(interaction, "This story run isn't active. Use /story play."); return; }
+    else if (run.status !== "ACTIVE") { await note(interaction, `This story run isn't active. Use ${storyCommandFor(chapter)}.`); return; }
 
     const state = runStateFromRow(run);
     if (isStaleAction(state, parsed.nodeIndex)) { await note(interaction, "That choice is out of date. Use the latest message."); return; }
@@ -46,7 +46,7 @@ export async function handleStoryButton(interaction: ButtonInteraction): Promise
         const thread = interaction.channel;
         if (thread?.isThread()) {
           await thread.send({ embeds: [new EmbedBuilder().setColor(0x334155)
-            .setDescription(`Autosaved at Node ${state.nodeIndex + 1} of ${chapter.nodes.length}. Continue anytime with **/story play**.`)
+            .setDescription(`Autosaved at Node ${state.nodeIndex + 1} of ${chapter.nodes.length}. Continue anytime with **${storyCommandFor(chapter)}**.`)
             .setFooter({ text: "CARTETHYIA  ·  Story" })] }).catch(() => {});
           await thread.setArchived(true).catch(() => {});
         }
@@ -111,7 +111,7 @@ export async function handleStoryButton(interaction: ButtonInteraction): Promise
     }
     } catch (err) {
       console.error("[Story] handler error:", err);
-      await note(interaction, "Something went wrong. Your progress is saved - use /story play.");
+      await note(interaction, "Something went wrong. Your progress is saved - use the same /story command to continue.");
     }
   });
   if (!started) await note(interaction, "Still working on your last action. Give it a moment.");

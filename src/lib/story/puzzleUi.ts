@@ -30,12 +30,13 @@ export function buildPuzzleView(
     .setDisabled(state.hpFraction <= def.hintCostFraction);
 
   if (def.kind === "SEQUENCE") {
+    const symbols = def.symbols ?? SEQUENCE_SYMBOLS;
     const step = puzzle.progress[0] ?? 0;
     body += opts.revealSequence
-      ? `\n\n**Watch closely:**  ${sequenceOf(puzzle).map(i => SEQUENCE_SYMBOLS[i]).join("   ")}`
+      ? `\n\n**Watch closely:**  ${sequenceOf(puzzle).map(i => symbols[i]).join("   ")}`
       : `\n\n**Repeat the pattern.**  Step ${step + 1}/${SEQUENCE_LENGTH}  ·  Mistakes ${puzzle.mistakes}/${def.limit}`;
     rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-      SEQUENCE_SYMBOLS.map((sym, i) => new ButtonBuilder().setCustomId(id("pz", String(i))).setLabel(sym).setStyle(ButtonStyle.Primary).setDisabled(!!opts.revealSequence)),
+      symbols.map((sym, i) => new ButtonBuilder().setCustomId(id("pz", String(i))).setLabel(sym).setStyle(ButtonStyle.Primary).setDisabled(!!opts.revealSequence)),
     ));
     const ctl = [hintBtn.setDisabled(hintBtn.data.disabled || !!opts.revealSequence)];
     if (def.forceOption) {

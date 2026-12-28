@@ -12,8 +12,8 @@ import { acquireLock, releaseLock } from "../combatLock";
 import { registerFight, clearFight } from "../fightTracker";
 import { checkLevelUp } from "../progression";
 import { getWishWeapon } from "../wishWeapons";
-import { getChapter, chapterNodeDungeon } from "./chapters";
-import { buildLoanerBundle, loanerRoster, STORY_BREN_KIT_LEVEL, STORY_BREN_LEVEL } from "./loaner";
+import { getChapter, chapterNodeDungeon, storyCommandFor, victoryText } from "./chapters";
+import { buildLoanerBundle, loanerFightIdentity, loanerRoster, STORY_BREN_KIT_LEVEL, STORY_BREN_LEVEL } from "./loaner";
 import { generateStoryMapCard, NODE_COLOR } from "./mapCard";
 import { animPathFor, type AnimMoment } from "./anim";
 import { buildPuzzleView } from "./puzzleUi";
@@ -21,7 +21,7 @@ import { initPuzzleState } from "./puzzleStep";
 import { advanceNode, applyRest, buildCustomId, canTakeOption, isFinalNode, MIN_HP } from "./runEngine";
 import { bossStartBonus } from "./puzzles";
 import { completeRun, failRun, runStateFromRow, saveRunState, setRunThread, type StoryRunRow } from "./runService";
-import type { ChapterDefinition, NodeDefinition, RunState } from "./types";
+import type { ChapterDefinition, CurrencyBundle, NodeDefinition, RunState } from "./types";
 
 const BRAND = "CARTETHYIA  ·  Story";
 const hex = (c: string) => parseInt(c.slice(1), 16);
@@ -38,7 +38,8 @@ export async function withRunLock(runId: string, fn: () => Promise<void>): Promi
 }
 
 // ── art ──────────────────────────────────────────────────────────────────────
-export const artDirOf = (chapter: ChapterDefinition) => path.join(process.cwd(), "assets", "story", `ch${chapter.id}`);
+export const artDirOf = (chapter: ChapterDefinition) => path.join(process.cwd(), "assets", "story", chapter.event?.artKey ?? `ch${chapter.id}`);
+const accentOf = (chapter: ChapterDefinition) => chapter.event?.accent ?? "#ff7a3d";
 
 function sceneFile(chapter: ChapterDefinition, node: NodeDefinition): AttachmentBuilder | null {
   if (!node.art) return null;
@@ -56,7 +57,7 @@ export async function buildMapAttachment(chapter: ChapterDefinition, state: RunS
   const buf = await generateStoryMapCard({
     chapterTitle: chapter.title,
     nodes: chapter.nodes.map(n => ({ kind: n.kind, label: n.title })),
-    currentIndex: state.nodeIndex, hpFraction: state.hpFraction, artDir: artDirOf(chapter),
+    currentIndex: state.nodeIndex, hpFraction: state.hpFraction, artDir: artDirOf(chapter), accent: accentOf(chapter),
   });
   return new AttachmentBuilder(buf, { name: "map.png" });
 }
@@ -105,7 +106,7 @@ export async function postMapMessage(
 ): Promise<void> {
   const map = await buildMapAttachment(chapter, state);
   await thread.send({
-    embeds: [new EmbedBuilder().setColor(hex("#ff7a3d")).setTitle(opts.title).setDescription(opts.description)
+    embeds: [new EmbedBuilder().setColor(hex(accentOf(chapter))).setTitle(opts.title).setDescription(opts.description)
       .setImage("attachment://map.png").setFooter({ text: `${BRAND}${opts.footerExtra ? `  ·  ${opts.footerExtra}` : ""}` })],
     files: [map], components: [boundaryRow(runId, state.nodeIndex, opts.button)],
   });
@@ -142,7 +143,9 @@ async function runFightNode(
   if (!dbRow) return { status: "BLOCKED", state };
   // Story enemies scale from the chapter's world level, not the player's.
   // Bren is an ungeared loaner, so his flashback scales from his own level at world level 0.
-  const dbUser = bren
+  const loaner = chapter.event?.loaner;
+  const loan = loaner ? loanerFightIdentity(loaner.characterId, loaner.level, loaner.kitLevel) : null;
+  const dbUser = loan ? loan.dbUser : bren
     ? { ...dbRow, level: STORY_BREN_LEVEL, worldLevel: 0 }
     : { ...dbRow, worldLevel: chapter.enemyWorldLevel };
   const displayName = thread.guild?.members.cache.get(run.userId)?.displayName ?? "Resonator";
@@ -153,14 +156,22 @@ async function runFightNode(
   }
   await registerFight(run.userId, thread.id, run.guildId ?? thread.guildId, "Story", 0);
   try {
-    const session = bren
+    const session = loan
+      ? await createWaveSession({ userId: run.userId, dbUser, displayName, roster: loan.roster, allyBundles: { 1: loan.bundle } })
+      : bren
       ? await createWaveSession({
           userId: run.userId, dbUser, displayName,
           roster: loanerRoster("bren"),
           allyBundles: { 1: buildLoanerBundle("bren", STORY_BREN_LEVEL, STORY_BREN_KIT_LEVEL) },
         })
       : await createWaveSession({ userId: run.userId, dbUser, displayName });
-    if (!bren) applyFractions(session, state);
+    if (loan) {
+      // The run's HP is the loaner's HP, and nothing of the player's own build enters the fight.
+      session.stats = loan.stats;
+      session.bonuses = loan.bonuses;
+      session.ws.playerHp = session.ws.playerHpMax = loan.stats.hp;
+      loan.bundle.hp = Math.max(1, Math.round(loan.bundle.hpMax * state.hpFraction));
+    } else if (!bren) applyFractions(session, state);
 
     const dungeon = chapterNodeDungeon(chapter, nodeIndex, state.difficulty);
     let ws = session.ws;
@@ -175,6 +186,7 @@ async function runFightNode(
       }
     }
     await thread.send({ embeds: [new EmbedBuilder().setColor(hex("#e0523a")).setDescription(`**Combat summary**\n${formatCombatStatsSummary(ws.combatStats)}`).setFooter({ text: BRAND })] });
+    if (loan) return { status: "WON", state: { ...state, hpFraction: Math.max(MIN_HP, Math.min(1, loan.bundle.hp / loan.bundle.hpMax)) } };
     // Bren's flashback is a loan: it never changes the player's own HP.
     return { status: "WON", state: bren ? state : captureFractions(session, state) };
   } finally {
@@ -203,22 +215,19 @@ async function finishNode(
 }
 
 async function postVictory(thread: ThreadChannel, run: StoryRunRow, chapter: ChapterDefinition, state: RunState): Promise<void> {
-  const last = chapter.nodes[chapter.nodes.length - 1]!;
   const done = await completeRun(run.id, chapter);
   if (done.alreadyCompleted || !done.plan) {
     await thread.send({ content: "This chapter was already completed and its rewards claimed." });
     return;
   }
   const { plan } = done;
-  const lines = [
-    `${CURRENCY_LINE(plan.currencies.credits, plan.currencies.fractonite, plan.currencies.emberShards)}`,
-  ];
+  const lines = [currencyLine(plan.currencies)];
   if (plan.advanceWorldLevelTo) lines.push(`**World Level raised to ${plan.advanceWorldLevelTo}.**`);
   if (plan.grantWeaponId) lines.push(`**New weapon:** ${getWishWeapon(plan.grantWeaponId)?.name ?? plan.grantWeaponId}`);
   if (done.copyGranted && plan.grantWeaponCopyId) lines.push(`**Weapon copy:** ${getWishWeapon(plan.grantWeaponCopyId)?.name ?? plan.grantWeaponCopyId} (merge it with /weapon-refine)`);
   if (state.difficulty === "HARD") lines.push(done.copyGranted ? "*Hard replay rewards. World Level is first-clear only.*" : "*Hard replay rewards. Your weapon is already at max refinement worth of copies.*");
   const embed = new EmbedBuilder().setColor(hex("#ffd479")).setTitle(`${chapter.title} - Complete`)
-    .setDescription(`${last.resultText ?? ""}\n\n${lines.join("\n")}`).setFooter({ text: BRAND });
+    .setDescription(`${victoryText(chapter, state.flags)}\n\n${lines.join("\n")}`).setFooter({ text: BRAND });
   const boss = chapter.nodes.find(n => n.kind === "BOSS");
   const gif = animAttachment(chapter, "victory");
   const scene = gif ?? (boss ? sceneFile(chapter, boss) : null);
@@ -228,8 +237,15 @@ async function postVictory(thread: ThreadChannel, run: StoryRunRow, chapter: Cha
   await thread.setArchived(true).catch(() => {});
 }
 
-const CURRENCY_LINE = (credits: number, fractonite: number, shards: number) =>
-  `**Rewards:** ${credits.toLocaleString()} credits  ·  ${fractonite} fractonite  ·  ${shards} ember shards`;
+function currencyLine(c: CurrencyBundle): string {
+  const parts = [
+    c.credits && `${c.credits.toLocaleString()} credits`,
+    c.fractonite && `${c.fractonite.toLocaleString()} fractonite`,
+    c.fractureKeys && `${c.fractureKeys} fracture keys`,
+    c.emberShards && `${c.emberShards} ember shards`,
+  ].filter(Boolean);
+  return parts.length ? `**Rewards:** ${parts.join("  ·  ")}` : "*Rewards already claimed.*";
+}
 
 // ── the engine ───────────────────────────────────────────────────────────────
 /** Runs the current node. Caller must hold the run lock. */
@@ -307,9 +323,20 @@ export async function continueRunLocked(client: Client, runId: string): Promise<
         // Only Unknown Channel (10003) means deleted; any other error still counts as the defeat.
         const deleted = await client.channels.fetch(thread.id, { force: true }).then(() => false, (e: any) => e?.code === 10003);
         if (deleted) return;
+        if (chapter.event) {
+          // Events are for everyone, so a loss costs nothing: same node again at full HP.
+          const retry = { ...state, hpFraction: 1 };
+          await saveRunState(run.id, retry);
+          await postMapMessage(thread, chapter, run.id, retry, {
+            title: "The minute starts over",
+            description: `Feyra falls at **${node.title}**, and the clock slips back to 11:59. She is on her feet again, at full HP.\n\n*Tip: **Frostbind** hits harder than a Basic Attack and weakens the enemy. Use it every turn, and **Absolute Zero** when it lights up.*`,
+            button: "Try again", footerExtra: "Autosaved",
+          });
+          return;
+        }
         await failRun(run.id);
         await thread.send({ embeds: [new EmbedBuilder().setColor(0x4a4a5a).setTitle("Defeated")
-          .setDescription(`You fell at **${node.title}**. The run ends here.\nStart again with **/story play**.`).setFooter({ text: BRAND })] });
+          .setDescription(`You fell at **${node.title}**. The run ends here.\nStart again with **${storyCommandFor(chapter)}**.`).setFooter({ text: BRAND })] });
         await thread.setArchived(true).catch(() => {});
         return;
       }

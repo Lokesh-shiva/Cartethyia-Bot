@@ -5,7 +5,7 @@ import {
   ComponentType, ButtonInteraction, TextChannel, ChannelType,
 } from "discord.js";
 import prisma from "../../lib/prisma";
-import { DUNGEONS, getDungeon, getScaledWaveEnemy, DungeonDefinition } from "../../lib/dungeons";
+import { DUNGEONS, getDungeon, DEFAULT_WAVE_VIB, getScaledWaveEnemy, DungeonDefinition } from "../../lib/dungeons";
 import { resolvePlayerBonuses, applyBonuses, apply4pcSkillBonus, apply4pcUltBonus, roll4pcDoubleHit, roll4pcBlock, apply5pcLowHpCrit, apply5pcFirstHit, apply5pcFullHpDmg, get5pcVibDrainMult, get5pcHpRegen, applyLifesteal, elemIgniteProc, elemFrostShield, elemDischargeEnergy, elemWindstrideMult, elemVoidSurgeHeal, elemRadianceRegen, elemRadianceCrit, applyAbilityAttack, abilityV2TurnRegen, effectiveSkillCooldown, hasQuickStrike, ResolvedStats, PlayerBonuses } from "../../lib/setBonus";
 import { compositeVibMult, compositeHasSecondWind } from "../../lib/abilityEffects";
 import {
@@ -709,7 +709,8 @@ export async function runWave(
   const isWeak   = dbUser.element === (COUNTER_ELEMENT[enemy.element] ?? "NONE");
 
   let enemyHp  = scaled.hp;
-  let vibBar   = 50;
+  const vibMax = dungeon.waves[waveIdx].vibBar ?? DEFAULT_WAVE_VIB;
+  let vibBar   = vibMax;
   let isShattered = false;
   let shatterLeft = 0;
   const vibMult   = get5pcVibDrainMult(bonuses);
@@ -753,7 +754,7 @@ export async function runWave(
         {
           name:   `${elementEmoji(enemy.element)}  ${enemy.name}  (${enemy.cost}-cost)`,
           value:  `${hpBar(enemyHp, scaled.hp)}  ${enemyHp}/${scaled.hp}\n` +
-                  `Vibration: ${hpBar(vibBar, 50, 10)}${isShattered ? "  ⚡ **SHATTERED**" : ""}`,
+                  `Vibration: ${hpBar(vibBar, vibMax, 10)}${isShattered ? "  ⚡ **SHATTERED**" : ""}`,
           inline: false,
         },
         {
@@ -1670,7 +1671,7 @@ export async function runWave(
           const result = applyEchoSkill(def, {
             atk: stats.atk, enemyHp, enemyHpMax: scaled.hp,
             playerHp: ws.playerHp, playerHpMax: ws.playerHpMax,
-            playerEnergy: ws.playerEnergy, turn: 1, bossVibMax: 50, crit,
+            playerEnergy: ws.playerEnergy, turn: 1, bossVibMax: vibMax, crit,
           });
           dmg = Math.floor(dmg * result.dmgMult);
           if (result.doubleHit) dmg *= 2;
@@ -1687,7 +1688,7 @@ export async function runWave(
                 // 4pc, instant: no real "incoming hit" to counter here, so this
                 // drains the enemy's vib bar directly (bypasses the 30% proc
                 // chance and the "on being hit" requirement).
-                const instantVibDrain = Math.floor(50 * 0.20);
+                const instantVibDrain = Math.floor(vibMax * 0.20);
                 vibBar = Math.max(0, vibBar - instantVibDrain);
                 let tag = `Counter-Frost! -${instantVibDrain} vib`;
                 if (!ws.namedState.glacioShieldUsed) {
@@ -1874,7 +1875,7 @@ export async function runWave(
         // Enemy counter
         if (shatterLeft > 0) {
           shatterLeft--;
-          if (shatterLeft === 0) { isShattered = false; vibBar = 50; moveLine += "\n◇ Enemy recovers."; }
+          if (shatterLeft === 0) { isShattered = false; vibBar = vibMax; moveLine += "\n◇ Enemy recovers."; }
           else moveLine += `\n◇ Enemy stunned (${shatterLeft} turn${shatterLeft > 1 ? "s" : ""} left).`;
         } else {
           const move    = ["strikes back", "retaliates", "lashes out"][Math.floor(Math.random() * 3)];
@@ -1948,7 +1949,7 @@ export async function runWave(
             const counter = frostveilBastionOnHitTaken(ws.namedState);
             if (counter.counterProc) {
               const vibBefore = vibBar;
-              vibBar = Math.max(0, vibBar - Math.floor(50 * counter.vibDrain));
+              vibBar = Math.max(0, vibBar - Math.floor(vibMax * counter.vibDrain));
               recordVibrationDamage(combatStats, vibBefore, vibBar);
               moveLine += `\n❄️ **Counter-Frost** — drained ${Math.floor(counter.vibDrain * 100)}% enemy vibration!`;
             }

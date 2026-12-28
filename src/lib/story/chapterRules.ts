@@ -17,9 +17,22 @@ export function validateChapter(chapter: ChapterDefinition): string[] {
     if (n.kind === "EVENT" && !n.options?.length) problems.push(`${tag}: event without options`);
     if (!n.intro) problems.push(`${tag}: missing intro`);
   });
+  if (chapter.event) return problems;
   if (chapter.clearsToWorldLevel !== chapter.requiresWorldLevel + 1) problems.push("clearsToWorldLevel must be requiresWorldLevel + 1");
   if (chapter.hardModeMult <= 1) problems.push("hardModeMult must exceed 1");
   return problems;
+}
+
+/** The command that starts or continues this chapter. */
+export function storyCommandFor(chapter: ChapterDefinition): string {
+  return chapter.event ? "/story event" : "/story play";
+}
+
+/** Closing text: the boss node's result, plus the ending for whichever event choice the player made. */
+export function victoryText(chapter: ChapterDefinition, flags: string[]): string {
+  const last = chapter.nodes[chapter.nodes.length - 1]?.resultText ?? "";
+  const chosen = flags.find(f => chapter.event?.endings[f]);
+  return chosen ? `${last}\n\n${chapter.event!.endings[chosen]}` : last;
 }
 
 /** Synthetic DungeonDefinition for runWave. HARD scales waves by hardModeMult without mutating the source. */
@@ -29,7 +42,7 @@ export function chapterNodeDungeon(chapter: ChapterDefinition, nodeIndex: number
   return {
     id: `story_${chapter.id}_${nodeIndex}`,
     name: node.title,
-    emoji: "🔥",
+    emoji: chapter.event ? "❄️" : "🔥",
     type: "ECHO",
     description: node.intro,
     flavor: "",
@@ -38,6 +51,6 @@ export function chapterNodeDungeon(chapter: ChapterDefinition, nodeIndex: number
     auraCost: difficulty === "HARD" ? 2 : 0,
     waves: (node.waves ?? []).map(w => ({ ...w, hpMult: w.hpMult * m, atkMult: w.atkMult * m, defMult: w.defMult * m })),
     rewards: { resonanceExp: 0, resonanceExpMult: 1 },
-    color: 0xff7a3d,
+    color: chapter.event ? parseInt(chapter.event.accent.slice(1), 16) : 0xff7a3d,
   };
 }

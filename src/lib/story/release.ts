@@ -33,6 +33,29 @@ export function decideStart(input: {
   return { action: "START", difficulty: "NORMAL" };
 }
 
+export type EventDecision =
+  | { action: "START" }
+  | { action: "RESUME"; runId: string }
+  | { action: "DENIED"; reason: "NOT_OPEN" | "ENDED" | "CLEARED" };
+
+/** Events run once per player inside a fixed window; a run already started may be finished after it closes. */
+export function decideEventStart(input: {
+  chapter: ChapterDefinition;
+  clearedChapterIds: number[];
+  releaseAt: Date | null;
+  now: Date;
+  activeRun: { id: string } | null;
+  bypassRelease: boolean;
+}): EventDecision {
+  const { chapter, clearedChapterIds, releaseAt, now, activeRun, bypassRelease } = input;
+  if (activeRun) return { action: "RESUME", runId: activeRun.id };
+  if (clearedChapterIds.includes(chapter.id)) return { action: "DENIED", reason: "CLEARED" };
+  if (bypassRelease) return { action: "START" };
+  if (!releaseAt || releaseAt.getTime() > now.getTime()) return { action: "DENIED", reason: "NOT_OPEN" };
+  if (!chapter.event || now.getTime() >= chapter.event.closesAt.getTime()) return { action: "DENIED", reason: "ENDED" };
+  return { action: "START" };
+}
+
 export function pickChapterToPlay(chapters: ChapterDefinition[], clearedChapterIds: number[]): ChapterDefinition {
   const ordered = [...chapters].sort((a, b) => a.id - b.id);
   const next = ordered.find(c => !clearedChapterIds.includes(c.id));

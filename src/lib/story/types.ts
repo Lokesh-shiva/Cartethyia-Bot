@@ -4,7 +4,7 @@ export type NodeKind = "FIGHT" | "EVENT" | "REST" | "STORY_BREN_FIGHT" | "BOSS" 
 export type Difficulty = "NORMAL" | "HARD";
 export type PuzzleKind = "SEQUENCE" | "LANTERNS" | "SCAR_COUNT";
 
-export type CurrencyBundle = { credits: number; fractonite: number; emberShards: number };
+export type CurrencyBundle = { credits: number; fractonite: number; emberShards: number; fractureKeys?: number };
 
 export interface EventOption {
   id: string;
@@ -21,6 +21,8 @@ export interface PuzzleDefinition {
   hintCostFraction: number;
   success: { hpGainFraction: number; setsFlag?: string };
   forceOption?: { label: string; hpCostFraction: number; setsFlag?: string };
+  /** SEQUENCE only: four button symbols replacing the default set. */
+  symbols?: string[];
   /** SCAR_COUNT only: the numbers the player collected; the answer is their sum. */
   clues?: number[];
 }
@@ -48,9 +50,21 @@ export interface NodeDefinition {
 }
 
 export interface ChapterRewards {
-  weaponId: string;
+  /** Null for events, which grant no weapon. */
+  weaponId: string | null;
   firstClear: CurrencyBundle;
   replay: CurrencyBundle;
+}
+
+/** Present on limited-time events (see EVENTS): open to all, once per player, fought as a fixed-stat loaner. */
+export interface EventSettings {
+  /** Folder under assets/story. */
+  artKey: string;
+  accent: string;
+  closesAt: Date;
+  loaner: { characterId: string; level: number; kitLevel: number };
+  /** Extra ending text by run flag. */
+  endings: Record<string, string>;
 }
 
 export interface ChapterDefinition {
@@ -58,11 +72,13 @@ export interface ChapterDefinition {
   title: string;
   blurb: string;
   requiresWorldLevel: number;
-  clearsToWorldLevel: number;
+  /** Null when clearing does not raise the World Level. */
+  clearsToWorldLevel: number | null;
   enemyWorldLevel: number;
   hardModeMult: number;
   nodes: NodeDefinition[];
   rewards: ChapterRewards;
+  event?: EventSettings;
 }
 
 export interface RunState {

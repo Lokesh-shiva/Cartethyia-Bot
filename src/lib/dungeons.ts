@@ -11,7 +11,11 @@ export interface WaveDefinition {
   defMult:    number;
   /** Story-only enemy that is not in ECHO_DEFINITIONS; when set it replaces the name lookup. */
   customEnemy?: EchoDefinition;
+  /** Vibration bar size; defaults to DEFAULT_WAVE_VIB. */
+  vibBar?: number;
 }
+
+export const DEFAULT_WAVE_VIB = 50;
 
 export interface DungeonRewards {
   // Echo dungeons

@@ -1,6 +1,6 @@
 import { CHARACTER_KITS } from "../characterKit";
 import { applyBonuses, emptyPlayerBonuses } from "../setBonus";
-import type { AllyBundle } from "../../commands/rpg/dungeon";
+import type { AllyBundle, DungeonUser } from "../../commands/rpg/dungeon";
 import type { ResolvedRoster } from "../teamPositions";
 import "../kits";
 
@@ -27,6 +27,21 @@ export function buildLoanerBundle(characterId: string, level: number, kitLevel: 
     constellation: 0,
     solaceStats, bonuses,
   };
+}
+
+/**
+ * Everything a fight reads about the player, replaced by the loaner's own ungeared values,
+ * so the player's gear, level, element and ability cannot change the fight.
+ */
+export function loanerFightIdentity(characterId: string, level: number, kitLevel: number) {
+  const bundle = buildLoanerBundle(characterId, level, kitLevel);
+  const s = bundle.kit.statsAtLevel(level);
+  const dbUser: DungeonUser & { baseSpeed: number } = {
+    level, worldLevel: 0, element: bundle.kit.element,
+    baseHp: s.hpMax, baseAtk: s.baseAtk, baseDef: s.baseDef, baseSpeed: s.baseSpeed, critRate: s.critRate, critDmg: s.critDmg,
+  };
+  const bonuses = emptyPlayerBonuses(bundle.kit.element);
+  return { bundle, dbUser, bonuses, stats: applyBonuses(dbUser, bonuses), roster: loanerRoster(characterId) };
 }
 
 export function loanerRoster(characterId: string): ResolvedRoster {

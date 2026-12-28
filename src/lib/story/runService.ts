@@ -19,10 +19,10 @@ export function runStateFromRow(row: Pick<StoryRunRow, "nodeIndex" | "flags" | "
   };
 }
 
-/** The user's ACTIVE or PAUSED run, so a start request resumes either. */
-export async function getActiveRun(userId: string): Promise<StoryRunRow | null> {
+/** The user's ACTIVE or PAUSED run among these chapters, so a start request resumes either. */
+export async function getActiveRun(userId: string, chapterIds: number[]): Promise<StoryRunRow | null> {
   return prisma.storyRun.findFirst({
-    where: { userId, status: { in: ["ACTIVE", "PAUSED"] } },
+    where: { userId, chapterId: { in: chapterIds }, status: { in: ["ACTIVE", "PAUSED"] } },
     orderBy: { startedAt: "desc" },
   });
 }
@@ -127,6 +127,7 @@ export async function completeRun(runId: string, chapter: ChapterDefinition): Pr
         credits: { increment: plan.currencies.credits },
         fractonite: { increment: plan.currencies.fractonite },
         emberShards: { increment: plan.currencies.emberShards },
+        fractureKeys: { increment: plan.currencies.fractureKeys ?? 0 },
       },
     });
     return { firstClear, plan, copyGranted };
@@ -134,7 +135,7 @@ export async function completeRun(runId: string, chapter: ChapterDefinition): Pr
 
   if (!result) return { firstClear: false, alreadyCompleted: true, plan: null, copyGranted: false };
 
-  auditAward(run.userId, { credits: result.plan.currencies.credits, fractonite: result.plan.currencies.fractonite }, "story").catch(() => {});
+  auditAward(run.userId, { credits: result.plan.currencies.credits, fractonite: result.plan.currencies.fractonite, fractureKeys: result.plan.currencies.fractureKeys ?? 0 }, "story").catch(() => {});
   return { firstClear: result.firstClear, alreadyCompleted: false, plan: result.plan, copyGranted: result.copyGranted };
 }
 

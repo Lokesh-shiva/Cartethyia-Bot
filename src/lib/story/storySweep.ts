@@ -3,7 +3,7 @@
 import { Client, EmbedBuilder } from "discord.js";
 import prisma from "../prisma";
 import { resolveAlphaRaidChannel } from "../alphaRaidChannel";
-import { getChapter } from "./chapters";
+import { getChapter, storyCommandFor } from "./chapters";
 import { selectAnnouncements, selectIdleRuns } from "./release";
 import { pauseRun } from "./runService";
 
@@ -22,7 +22,12 @@ async function announce(client: Client): Promise<void> {
     if (claimed.count === 0) continue;
     const chapter = getChapter(chapterId);
     if (!chapter) continue;
-    const embed = new EmbedBuilder().setColor(0xff7a3d)
+    const embed = chapter.event
+      ? new EmbedBuilder().setColor(parseInt(chapter.event.accent.slice(1), 16))
+        .setTitle(`New Year event: ${chapter.title}`)
+        .setDescription(`${chapter.blurb}\n\nOpen to **every player** until <t:${Math.floor(chapter.event.closesAt.getTime() / 1000)}:F>. No level or gear needed.\nBegin with **${storyCommandFor(chapter)}**.`)
+        .setFooter({ text: "CARTETHYIA  ·  Story" })
+      : new EmbedBuilder().setColor(0xff7a3d)
       .setTitle(`New story chapter: ${chapter.title}`)
       .setDescription(`${chapter.blurb}\n\nRequires **World Level ${chapter.requiresWorldLevel}**. Begin with **/story play**.`)
       .setFooter({ text: "CARTETHYIA  ·  Story" });
@@ -41,12 +46,13 @@ async function autoPauseIdle(client: Client): Promise<void> {
   const ids = selectIdleRuns(runs, new Date(), IDLE_PAUSE_MS, new Set(fights.map(f => f.userId)));
   for (const id of ids) {
     const run = runs.find(r => r.id === id)!;
+    const chapter = getChapter(run.chapterId);
     await pauseRun(id);
     if (!run.threadId) continue;
     const thread = await client.channels.fetch(run.threadId).catch(() => null);
     if (!thread || !thread.isThread()) continue;
     await thread.send({ embeds: [new EmbedBuilder().setColor(0x334155)
-      .setDescription(`Autosaved at Node ${run.nodeIndex + 1}. Continue anytime with **/story play**.`)
+      .setDescription(`Autosaved at Node ${run.nodeIndex + 1}. Continue anytime with **${chapter ? storyCommandFor(chapter) : "/story play"}**.`)
       .setFooter({ text: "CARTETHYIA  ·  Story" })] }).catch(() => {});
     await thread.setArchived(true).catch(() => {});
   }

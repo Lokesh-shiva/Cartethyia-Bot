@@ -62,12 +62,14 @@ export interface StoryMapInput {
   currentIndex: number;
   hpFraction: number;
   artDir?: string;
+  accent?: string;
 }
 
 const W = 1000, H = 520;
 
 export async function generateStoryMapCard(input: StoryMapInput): Promise<Buffer> {
   const artDir = input.artDir ?? DEFAULT_ART_DIR;
+  const accent = input.accent ?? "#ff7a3d";
   const canvas = createCanvas(W, H);
   const ctx = canvas.getContext("2d");
 
@@ -93,7 +95,7 @@ export async function generateStoryMapCard(input: StoryMapInput): Promise<Buffer
 
   ctx.lineWidth = 6; ctx.lineCap = "round";
   for (let i = 0; i < n - 1; i++) {
-    ctx.strokeStyle = i < input.currentIndex ? "#ff7a3d" : "rgba(207,230,245,0.25)";
+    ctx.strokeStyle = i < input.currentIndex ? accent : "rgba(207,230,245,0.25)";
     ctx.beginPath(); ctx.moveTo(pos(i), y); ctx.lineTo(pos(i + 1), y); ctx.stroke();
   }
 
@@ -106,7 +108,8 @@ export async function generateStoryMapCard(input: StoryMapInput): Promise<Buffer
     ctx.fillStyle = "#120a08"; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
     ctx.shadowBlur = 0;
     ctx.strokeStyle = color; ctx.lineWidth = current ? 5 : 3; ctx.stroke();
-    const icon = await loadArt(path.join(artDir, `${NODE_ICON[node.kind]}.png`));
+    const icon = await loadArt(path.join(artDir, `${NODE_ICON[node.kind]}.png`))
+      ?? await loadArt(path.join(DEFAULT_ART_DIR, `${NODE_ICON[node.kind]}.png`));
     if (icon) {
       ctx.save(); ctx.beginPath(); ctx.arc(x, y, r - 3, 0, Math.PI * 2); ctx.clip();
       ctx.drawImage(icon, x - r + 3, y - r + 3, (r - 3) * 2, (r - 3) * 2); ctx.restore();
@@ -127,7 +130,7 @@ export async function generateStoryMapCard(input: StoryMapInput): Promise<Buffer
   ctx.textAlign = "left"; ctx.fillStyle = "#cfe6f5"; ctx.font = `bold 16px ${FONT}`;
   ctx.fillText(`HP ${Math.round(hp * 100)}%`, bx, by - 8);
   ctx.fillStyle = "rgba(0,0,0,0.55)"; rrect(ctx, bx, by, bw, bh, 10); ctx.fill();
-  ctx.fillStyle = hp > 0.4 ? "#ff7a3d" : "#e0523a"; rrect(ctx, bx, by, Math.max(bh, bw * hp), bh, 10); ctx.fill();
+  ctx.fillStyle = hp > 0.4 ? accent : "#e0523a"; rrect(ctx, bx, by, Math.max(bh, bw * hp), bh, 10); ctx.fill();
 
   return canvas.toBuffer("image/png");
 }
