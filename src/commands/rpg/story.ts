@@ -7,7 +7,7 @@ import { computeAura, consumeAura, getMaxAura, refundAura } from "../../lib/aura
 import { CHAPTERS, EVENTS, storyCommandFor } from "../../lib/story/chapters";
 import { decideEventStart, decideStart, pickChapterToPlay } from "../../lib/story/release";
 import { createRun, getActiveRun, getClearedChapterIds, resumeRun, runStateFromRow, type StoryRunRow } from "../../lib/story/runService";
-import { animAttachment, createRunThread, ensureRunThread, postMapMessage, withRunLock } from "../../lib/story/storyFlow";
+import { animAttachment, createRunThread, ensureRunThread, postMapMessage, storyChannelOf, withRunLock } from "../../lib/story/storyFlow";
 import type { ChapterDefinition, Difficulty } from "../../lib/story/types";
 
 const CHAPTER_IDS = CHAPTERS.map(c => c.id);
@@ -76,11 +76,11 @@ async function storyPlayer(interaction: ChatInputCommandInteraction) {
   if (!user || !user.isOnboarded) { await replyNotStarted(interaction); return null; }
   if (isDispatchBlocked(user)) { await interaction.editReply("You are on an expedition. Use **/dispatch claim** first."); return null; }
   if (getLock(userId)) { await interaction.editReply(alreadyInCombatMsg(userId)); return null; }
-  if (!interaction.channel || !("threads" in interaction.channel)) {
+  const channel = storyChannelOf(interaction.channel);
+  if (!channel) {
     await interaction.editReply("Use this in a regular text channel so I can open a private thread for your story."); return null;
   }
 
-  const channel = interaction.channel as TextChannel;
   const displayName = interaction.guild?.members.cache.get(userId)?.displayName ?? interaction.user.displayName;
   return { userId, user, channel, displayName };
 }

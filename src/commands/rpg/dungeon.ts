@@ -56,7 +56,7 @@ import {
 } from "../../lib/wellspring";
 import { ForteState, addForteCharge, isForteMaxed, resetForte } from "../../lib/forte";
 import { AllyActionTarget } from "../../lib/allyActions";
-import { addConcertoEnergy } from "../../lib/concertoEnergy";
+import { activeMeter, addConcertoEnergy } from "../../lib/concertoEnergy";
 import { DebuffState, applyDebuff, tickDebuffs, getWeakenedMult, cleanseDebuffs } from "../../lib/debuffs";
 import { getOrCreateCharacterProgress } from "../../lib/characterProgress";
 import { CHARACTER_KITS, PlayableCharacterKit } from "../../lib/characterKit";
@@ -752,6 +752,11 @@ export async function runWave(
   function buildWaveEmbed(lastAction: string): EmbedBuilder {
     const ePct = Math.round((enemyHp / scaled.hp) * 100);
     const active = activeCardIdentity();
+    const meter = activeMeter({
+      allyId: ws.hasSolace && !isPlayerActive() ? activeAllyCharacterId : null,
+      hasBench: ([1, 2, 3] as const).some(p => p !== ws.activeUnit && posValue(p) !== null),
+      energy: ws.playerEnergy, concerto: ws.concertoEnergy,
+    });
     return new EmbedBuilder()
       .setColor(dungeon.color)
       .setTitle(`${dungeon.emoji}  Wave ${waveIdx + 1} / ${dungeon.waves.length} — ${enemy.name}`)
@@ -766,7 +771,7 @@ export async function runWave(
         {
           name:   `${elementEmoji(active.element)}  ${active.name}`,
           value:  `${hpBar(active.hp, active.hpMax)}  ${active.hp}/${active.hpMax}\n` +
-                  `Energy: ${energyBar(ws.playerEnergy)}  ${ws.playerEnergy}/100`,
+                  `${meter.label}: ${energyBar(meter.value)}  ${meter.value}/100`,
           inline: false,
         },
         {

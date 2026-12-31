@@ -33,6 +33,22 @@ export function toAscii(text: string): string {
     .trim();
 }
 
+/** A node name as one line, or two when it is too long and the path has room; otherwise shortened. */
+export function labelLines(label: string, maxChars: number, canWrap: boolean): string[] {
+  if (label.length <= maxChars) return [label];
+  if (canWrap) {
+    const words = label.split(" ");
+    let best: string[] | null = null;
+    for (let i = 1; i < words.length; i++) {
+      const pair = [words.slice(0, i).join(" "), words.slice(i).join(" ")];
+      const longest = (p: string[]) => Math.max(...p.map(t => t.length));
+      if (longest(pair) <= maxChars && (!best || longest(pair) < longest(best))) best = pair;
+    }
+    if (best) return best;
+  }
+  return [label.slice(0, maxChars - 1).trimEnd() + "."];
+}
+
 let backdropReads = 0;
 export function backdropReadCount(): number { return backdropReads; }
 
@@ -122,9 +138,11 @@ export async function generateStoryMapCard(input: StoryMapInput): Promise<Buffer
     ctx.fillStyle = current ? "#ffd479" : "#cfe6f5"; ctx.font = `bold 15px ${FONT}`; ctx.textAlign = "center";
     const label = toAscii(node.label);
     const maxChars = Math.max(14, Math.floor(step / 10)); // shorter paths have room for longer names
-    const text = label.length > maxChars ? label.slice(0, maxChars - 1).trimEnd() + "." : label;
-    const half = ctx.measureText(text).width / 2;
-    ctx.fillText(text, Math.max(half + 16, Math.min(W - half - 16, x)), y - r - 14 - (i % 2 ? 18 : 0));
+    const lines = labelLines(label, maxChars, step >= 180);
+    lines.forEach((text, l) => {
+      const half = ctx.measureText(text).width / 2;
+      ctx.fillText(text, Math.max(half + 16, Math.min(W - half - 16, x)), y - r - 14 - (i % 2 ? 18 : 0) - (lines.length - 1 - l) * 17);
+    });
   }
 
   // HP bar

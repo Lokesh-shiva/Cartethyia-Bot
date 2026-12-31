@@ -1,7 +1,7 @@
 // Story run flow: posts each node, runs fights through the dungeon engine, saves at every boundary.
 // One node per continueRun call; boundaries wait for a durable button so the player can pause or restart safely.
 import {
-  ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, EmbedBuilder, TextChannel, ThreadChannel,
+  ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Channel, ChannelType, Client, EmbedBuilder, TextChannel, ThreadChannel,
 } from "discord.js";
 import fs from "fs";
 import path from "path";
@@ -71,6 +71,13 @@ export async function fetchRunThread(client: Client, run: StoryRunRow): Promise<
   if (ch.archived) await ch.setArchived(false).catch(() => {});
   await ch.members.add(run.userId).catch(() => {});
   return ch;
+}
+
+/** Where story threads can be opened from: the channel itself, or the parent when used inside a thread. */
+export function storyChannelOf(channel: Channel | null): TextChannel | null {
+  if (!channel) return null;
+  if (channel.isThread()) return channel.parent?.type === ChannelType.GuildText ? channel.parent : null;
+  return "threads" in channel ? channel as TextChannel : null;
 }
 
 export async function createRunThread(channel: TextChannel, userId: string, displayName: string, title: string): Promise<ThreadChannel | null> {
