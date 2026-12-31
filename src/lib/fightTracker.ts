@@ -22,6 +22,26 @@ export async function addFightAuraCost(userId: string, extraCost: number): Promi
   }).catch(() => {});
 }
 
+/** When this bot process started. Fights registered later are live, not left over from the previous session. */
+export function processStartedAt(now = Date.now(), uptimeSeconds = process.uptime()): Date {
+  return new Date(now - uptimeSeconds * 1000);
+}
+
+/** Prisma filter for fights cut off by a restart. */
+export function interruptedFightsWhere(bootedAt: Date) {
+  return { startedAt: { lt: bootedAt } };
+}
+
+/** What to tell a player whose fight was cut off. Story runs autosave, so only the current fight is lost. */
+export function interruptedFightText(command: string, auraCost: number): string {
+  const resource = command === "Story"
+    ? "Your story progress is saved. Only this fight restarts: use **/story play** or **/story event** to continue."
+    : auraCost > 0
+    ? `Your progress has been lost, but your **${auraCost} ◈ Resonance Aura** has been refunded.\nYou may start a new fight anytime.`
+    : "Your progress has been lost but no resources were deducted.\nYou may start a new fight anytime.";
+  return `The **${command}** was interrupted by a system restart.\n\n${resource}`;
+}
+
 export async function clearFight(userId: string): Promise<void> {
   await prisma.activeFight.deleteMany({ where: { userId } }).catch(() => {});
 }

@@ -10,6 +10,7 @@ import { refundAura } from "../lib/aura";
 import { startTournamentSweep } from "../lib/tournamentSweep";
 import { startAlphaRaidSweep } from "../lib/alphaRaidSweep";
 import { startStorySweep } from "../lib/story/storySweep";
+import { interruptedFightsWhere, interruptedFightText, processStartedAt } from "../lib/fightTracker";
 
 export const name = Events.ClientReady;
 export const once = true;
@@ -38,7 +39,9 @@ export async function execute(client: Client) {
   await rescheduleOnReady(client);
 
   // ── Fight recovery: clean up any fights left open from a previous session ──
-  const staleFights = await prisma.activeFight.findMany();
+  // Players can already fight while the steps above run, so skip anything started since this process booted.
+  const interrupted = interruptedFightsWhere(processStartedAt());
+  const staleFights = await prisma.activeFight.findMany({ where: interrupted });
   if (staleFights.length > 0) {
     console.log(`[Ready] Found ${staleFights.length} stale fight(s) — sending recovery messages...`);
     for (const fight of staleFights) {
@@ -58,25 +61,18 @@ export async function execute(client: Client) {
           : null;
 
         if (thread && thread.isTextBased() && "send" in thread) {
-          const resourceLine = fight.auraCost > 0
-            ? `Your progress has been lost, but your **${fight.auraCost} ◈ Resonance Aura** has been refunded.`
-            : `Your progress has been lost but no resources were deducted.`;
           await (thread as any).send({
             embeds: [new EmbedBuilder()
               .setColor(0x334155)
               .setTitle("◈  Resonance Field Disrupted")
-              .setDescription(
-                `The **${fight.command}** was interrupted by a system restart.\n\n` +
-                `${resourceLine}\n` +
-                `You may start a new fight anytime.`
-              )
+              .setDescription(interruptedFightText(fight.command, fight.auraCost))
               .setFooter({ text: "CARTETHYIA  ·  Auto-recovery" })],
           }).catch(() => {});
           await (thread as any).setArchived(true).catch(() => {});
         }
       } catch { /* guild/thread may be inaccessible — ignore */ }
     }
-    await prisma.activeFight.deleteMany();
+    await prisma.activeFight.deleteMany({ where: interrupted });
     console.log(`[Ready] Stale fights cleared.`);
   }
 
